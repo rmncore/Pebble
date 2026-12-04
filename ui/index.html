@@ -1,0 +1,577 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sidebar</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1b1b1b; --dim:#666; --hover:#0000000d; --card:#fff; --line:#0000001a; --on:#1a7f4b;
+          --grey:#f4f4f4; --pink:#f1d7dd; --blue:#dde8f5; --green:#d6ebdc; --yellow:#efe6c9; --purple:#e3daf0; --bg:var(--grey); }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg:#ececec; --dim:#999; --hover:#ffffff12; --card:#ffffff1c; --line:#ffffff1a; --on:#4cc38a;
+            --grey:#1c1c1c; --pink:#33212a; --blue:#1c2635; --green:#1b2c22; --yellow:#302a19; --purple:#282036; }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  body { height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow: hidden;
+         background: var(--bg); color: var(--fg); font: 13px "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; }
+  button, select, input, textarea { font: inherit; color: inherit; border: 0; background: none; }
+  button { cursor: pointer; border-radius: 7px; height: 30px; min-width: 30px; }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:disabled { opacity: .3; cursor: default; }
+  :focus-visible { outline: 2px solid var(--dim); outline-offset: -2px; }
+  svg { width: 16px; height: 16px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  nav, footer, #tools { display: flex; gap: 2px; flex: none; align-items: center; }
+  .gap { flex: 1; }
+  input, textarea { width: 100%; padding: 0 10px; border-radius: 9px; background: var(--card); user-select: text; flex: none; }
+  input { height: 34px; min-width: 0; }
+  textarea { height: 90px; padding: 8px 10px; font: 12px Consolas, monospace; resize: none; }
+  .choice { display: flex; flex-wrap: wrap; gap: 4px; flex: none; }
+  .choice button { padding: 0 9px; background: var(--card); }
+  .choice button.current { outline: 2px solid var(--fg); outline-offset: -2px; }
+  input[type=range] { appearance: none; height: 14px; padding: 0; cursor: pointer;
+    background: linear-gradient(90deg, hsl(0 55% 68%), hsl(60 55% 68%), hsl(120 55% 68%), hsl(180 55% 68%), hsl(240 55% 68%), hsl(300 55% 68%), hsl(360 55% 68%)); }
+  input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid #333; }
+  .folder { text-align: left; padding: 0 9px; color: var(--dim); flex: none; font-weight: 600; }
+  .tab.nested { margin-left: 14px; }
+  #peek { display: flex; gap: 4px; flex: none; }
+  #peek button { flex: 1; background: var(--card); }
+  #suggest, #panel, #menu { display: flex; flex-direction: column; flex: none; }
+  .hit { height: auto; text-align: left; padding: 5px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: none; }
+  .hit small { display: block; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+  .hit.chosen { background: var(--hover); }
+  #shield { display: flex; align-items: center; gap: 8px; text-align: left; padding: 0 9px; color: var(--dim); flex: none; }
+  #shield.on svg { color: var(--on); }
+  #pins { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; flex: none; }
+  #pins:empty, #suggest:empty { display: none; }
+  #list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+  .tab { display: flex; align-items: center; gap: 7px; height: 32px; flex: none; padding: 0 9px; border-radius: 8px; cursor: pointer; position: relative; }
+  .tab:hover { background: var(--hover); }
+  .tab.active { background: var(--card); box-shadow: 0 1px 2px #0002; }
+  .tab.split { box-shadow: inset 2px 0 var(--on); }
+  .tab.asleep { opacity: .55; }
+  .tab.private .title { font-style: italic; }
+  #pins .tab { height: 38px; justify-content: center; background: var(--hover); }
+  #pins .tab.active { background: var(--card); }
+  .icon { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 4px; font-size: 10px; font-weight: 600; background: var(--line); }
+  .icon img { width: 16px; height: 16px; }
+  .icon:has(img) { background: none; }
+  .loading .icon { animation: pulse .9s ease-in-out infinite alternate; }
+  @keyframes pulse { to { opacity: .25; } }
+  .title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tab button { height: 22px; min-width: 22px; color: var(--dim); }
+  .close { visibility: hidden; }
+  .tab:hover .close, .tab.active .close { visibility: visible; }
+  .badge { position: absolute; top: 2px; right: 3px; font-size: 9px; background: #d33; color: #fff; border-radius: 8px; padding: 0 4px; }
+  #pins :is(.title, button) { display: none; }
+  #list .badge { display: none; }
+  #new { text-align: left; padding: 0 9px; color: var(--dim); flex: none; display: flex; align-items: center; gap: 9px; }
+  .dot { min-width: 12px; width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--dim); margin: 0 2px; flex: none; transition: transform .15s; }
+  button.dot:hover { transform: scale(1.25); }
+  .row .dot { min-width: 18px; width: 18px; height: 18px; }
+  #spaceName { text-align: left; padding: 0 9px; height: 22px; flex: none; font-size: 11px; font-weight: 600; color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  body.folded #spaceName, body.top #spaceName, body.open #spaceName { display: none; }
+  section { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--hover); flex: none; min-width: 0; }
+  #panel section h2 { margin: 0; }
+  section :is(input, textarea) { background: var(--card); }
+  input.switch { appearance: none; width: 32px; height: 18px; padding: 0; border-radius: 9px; background: var(--line); position: relative; cursor: pointer; transition: background .18s; }
+  input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0006; transition: left .18s; }
+  input.switch:checked { background: var(--on); }
+  input.switch:checked::after { left: 16px; }
+
+  @keyframes tab-in { from { opacity: 0; height: 0; transform: translateX(-14px); } }
+  @keyframes tab-out { to { opacity: 0; height: 0; margin-bottom: -2px; transform: translateX(-14px); } }
+  @keyframes tab-in-wide { from { opacity: 0; width: 0; padding: 0; } }
+  @keyframes tab-out-wide { to { opacity: 0; width: 0; padding: 0; margin-right: -2px; } }
+  @keyframes pin-in { from { opacity: 0; transform: scale(.5); } }
+  @keyframes pin-out { to { opacity: 0; transform: scale(.5); } }
+  @keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+  .tab.enter { animation: tab-in .22s ease-out backwards; overflow: hidden; }
+  .tab.leave { animation: tab-out .16s ease-in forwards; overflow: hidden; pointer-events: none; }
+  body.top #list .tab.enter { animation-name: tab-in-wide; }
+  body.top #list .tab.leave { animation-name: tab-out-wide; }
+  #pins .tab.enter { animation-name: pin-in; }
+  #pins .tab.leave { animation-name: pin-out; }
+  #panel:not([hidden]), #menu:not([hidden]) { animation: appear .18s ease-out; }
+  @media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; transition: none !important; } }
+  .dot.current { outline: 2px solid var(--fg); outline-offset: 1px; }
+  button.dot:hover { filter: brightness(1.1); }
+  button.dot[data-c] { background: var(--c); }
+  [data-c=grey] { --c:#999 } [data-c=pink] { --c:#e89aac } [data-c=blue] { --c:#7fa8e0 }
+  [data-c=green] { --c:#7cc795 } [data-c=yellow] { --c:#e0c56a } [data-c=purple] { --c:#ae95dc }
+  button.dot[data-c]:hover:not(:disabled) { background: var(--c); }
+  #panel, #menu { flex: 1; min-height: 0; overflow: auto; gap: 6px; scrollbar-width: thin; }
+  #panel h2 { font-size: 11px; font-weight: 600; color: var(--dim); margin-top: 6px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+  .item { text-align: left; padding: 0 10px; flex: none; }
+  #toast { position: fixed; left: 8px; right: 8px; bottom: 44px; padding: 8px 10px; border-radius: 8px; background: Canvas; color: CanvasText; box-shadow: 0 2px 10px #0005; overflow-wrap: anywhere; z-index: 2; }
+  body.open :is(#pins, #list, #new, #suggest) { display: none; }
+  body.top .tab.nested { margin-left: 0; }
+  body.top .folder { white-space: nowrap; }
+  body.top #peek { order: 3; }
+  body.folded #peek, body.folded .folder { display: none; }
+  body.letters .icon img { display: none; }
+
+  body.folded { padding: 8px 6px; }
+  body.folded :is(nav, footer, #tools) { flex-direction: column; }
+  body.folded :is(#address, #suggest, .title, .close, .gap, .label, .tab button) { display: none; }
+  body.folded #pins { grid-template-columns: 1fr; }
+  body.folded :is(.tab, #shield, #new) { justify-content: center; padding: 0; }
+
+  /* Tabs across the top: address row, then one row of tabs. */
+  body.top { flex-flow: row wrap; align-content: flex-start; gap: 4px 6px; padding: 6px 8px; }
+  body.top #address { width: auto; flex: 1; order: 1; }
+  body.top #shield { order: 2; }
+  body.top #shield .label { display: none; }
+  body.top #tools { order: 3; }
+  body.top footer { order: 4; }
+  body.top::after { content: ""; width: 100%; order: 4; }
+  body.top :is(#pins, #list, #new) { order: 5; }
+  body.top #pins { display: flex; }
+  body.top #pins .tab { width: 38px; height: 32px; }
+  body.top #list { flex-direction: row; flex: 1 1 0; overflow-y: hidden; scrollbar-width: none; }
+  body.top #list .tab { width: 190px; }
+  body.top :is(nav .gap, footer .gap, #new .label) { display: none; }
+  /* Settings spread into columns under the tab row. */
+  body.top #panel.settings:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-content: start; gap: 8px; width: 100%; margin: 4px 0 0; max-height: calc(100vh - 96px); }
+  body.top :is(#panel, #menu) { order: 7; flex: none; width: 360px; max-height: calc(100vh - 92px); margin-left: auto; }
+  body.top #suggest { order: 6; width: 100%; }
+  body.top.open :is(#pins, #list, #new) { display: flex; }
+  body.top.open #suggest:empty { display: none; }
+  body.top.open #suggest { display: flex; }
+</style>
+
+<nav>
+  <button id="fold" title="Fold the sidebar (Ctrl+S)"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+  <span class="gap"></span>
+  <button id="back" title="Back (Alt+Left)"><svg viewBox="0 0 16 16"><path d="M9.5 3.5 5 8l4.5 4.5"/></svg></button>
+  <button id="forward" title="Forward (Alt+Right)"><svg viewBox="0 0 16 16"><path d="M6.5 3.5 11 8l-4.5 4.5"/></svg></button>
+  <button id="reload" title="Reload (Ctrl+R)"></button>
+</nav>
+<input id="address" placeholder="Search or enter address" spellcheck="false" autocomplete="off" aria-label="Address">
+<div id="suggest"></div>
+<button id="shield" title="Ad and tracker blocking for this site (Ctrl+Shift+B)">
+  <svg viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.5-5 6.6-2.9-1.1-5-3.4-5-6.6v-4z"/></svg><span class="label"></span>
+</button>
+<div id="tools">
+  <button id="bookmark" title="Bookmark this page (Ctrl+D)">☆</button>
+  <button id="split" title="Split view (Ctrl+Shift+E)"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M8 2.5v11"/></svg></button>
+  <button id="reader" title="Reading mode (F9)"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 7h10M3 10h10M3 13h6"/></svg></button>
+  <button id="float" title="Float the video (Ctrl+Shift+P)"><svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="2"/><rect x="8" y="8" width="4.5" height="3"/></svg></button>
+  <button id="capture" title="Capture the page (Ctrl+Shift+K)"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="9" rx="2"/><circle cx="8" cy="9" r="2.3"/><path d="M5.5 4.5 6.5 2.5h3l1 2"/></svg></button>
+  <button id="downloads" title="Downloads (Ctrl+J)"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10"/></svg></button>
+</div>
+<div id="peek" hidden><button id="peekKeep">Open as tab</button><button id="peekClose" title="Esc">Close peek</button></div>
+<button id="spaceName" title="Rename or delete this space"></button>
+<div id="pins"></div>
+<div id="list"></div>
+<div id="menu" hidden></div>
+<div id="panel" hidden></div>
+<button id="new" title="New tab (Ctrl+T)"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span class="label">New tab</span></button>
+<footer>
+  <span id="spaces" style="display:contents"></span>
+  <button id="addSpace" title="New space">+</button>
+  <span class="gap"></span>
+  <button id="private" title="New private tab (Ctrl+Shift+N)"><svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg></button>
+  <button id="library" title="Bookmarks and history (Ctrl+H)"><svg viewBox="0 0 16 16"><path d="M4 2.5h8v11L8 11l-4 2.5z"/></svg></button>
+  <button id="settings" title="Settings">⚙</button>
+</footer>
+<div id="toast" hidden></div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const host = window.chrome.webview;
+  const send = (cmd, extra) => host.postMessage({ cmd, ...extra });
+  const COLOURS = ['grey', 'pink', 'blue', 'green', 'yellow', 'purple'];
+  const RELOAD = '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/></svg>';
+  const STOP = '<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+  let state, chosen = -1, hits = [], shownTab, drawn = '', open = null, found = { bookmarks: [], history: [] }, toastTimer;
+
+  // Page titles and addresses are untrusted: they only ever reach the DOM as text.
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function button(className, text, onclick) {
+    const node = element('button', className, text);
+    node.onclick = event => { event.stopPropagation(); onclick(); };
+    return node;
+  }
+
+  function tabNode(tab) {
+    const name = tab.title || tab.url || (tab.private ? 'Private tab' : 'New tab');
+    const node = element('div', 'tab');
+    node.dataset.id = tab.id;
+    // A rebuild part way through the animation resumes it where it was.
+    const age = performance.now() - (born.get(tab.id) ?? -1000);
+    if (age < 220) {
+      node.classList.add('enter');
+      node.style.animationDelay = `${-age}ms`;
+    }
+    for (const flag of ['asleep', 'loading', 'private']) node.classList.toggle(flag, tab[flag]);
+    node.classList.toggle('active', tab.id === state.active);
+    node.classList.toggle('split', !!state.split?.includes(tab.id));
+    node.title = name;
+    const letter = name.replace(/^https?:\/\/(www\.)?/, '').charAt(0).toUpperCase();
+    const icon = element('span', 'icon', letter);
+    if (!state.letters && /^(https?|data):/.test(tab.icon)) {
+      const image = new Image();
+      image.onload = () => icon.replaceChildren(image);
+      image.src = tab.icon;
+    }
+    node.append(icon, element('span', 'title', name));
+    const unread = /^\((\d+\+?)\)/.exec(tab.title);
+    if (unread) node.append(element('span', 'badge', unread[1]));
+    if (tab.audio || tab.muted) {
+      const sound = button('', tab.muted ? '🔇' : '🔊', () => send('mute', { id: tab.id }));
+      sound.title = tab.muted ? 'Unmute' : 'Mute';
+      node.append(sound);
+    }
+    const close = button('close', '×', () => send('close', { id: tab.id }));
+    close.title = 'Close tab (Ctrl+W)';
+    node.append(close);
+    node.classList.toggle('nested', !!tab.folder);
+    node.onclick = () => send('select', { id: tab.id });
+    node.onauxclick = event => { if (event.button === 1) send('close', { id: tab.id }); };
+    node.oncontextmenu = event => { event.preventDefault(); showMenu(tab); };
+    return node;
+  }
+
+  function setOpen(name) {
+    if (open === name) return;
+    open = name;
+    $('menu').hidden = name !== 'menu';
+    $('panel').hidden = !name || name === 'menu';
+    $('panel').replaceChildren();
+    $('panel').className = name ?? '';
+    document.body.classList.toggle('open', !!name);
+    send('overlay', { open: !!name });
+  }
+  const toggle = name => {
+    if (open === name) return setOpen(null);
+    setOpen(name);
+    if (name === 'settings') { settingsPanel(); fit(); }
+    if (name === 'library') libraryPanel();
+    if (name === 'downloads') downloadsPanel();
+    if (name === 'find') findPanel();
+  };
+
+  // In the top bar, take only the height the settings need.
+  function fit() {
+    if (open !== 'settings' || !state.top) return;
+    const panel = $('panel');
+    send('overlay', { open: true, height: Math.ceil(panel.offsetTop + panel.scrollHeight + 8) });
+  }
+  addEventListener('resize', fit);
+
+  function findPanel() {
+    const input = element('input', '');
+    input.placeholder = 'Find on this page';
+    const find = back => input.value && send('find', { text: input.value, back });
+    input.onkeydown = event => { if (event.key === 'Enter') find(event.shiftKey); };
+    $('panel').replaceChildren(input,
+      button('item', 'Next (Enter)', () => find(false)),
+      button('item', 'Previous (Shift+Enter)', () => find(true)),
+      button('item', 'Done', () => setOpen(null)));
+    input.focus();
+  }
+
+  let listed;
+  function downloadsPanel() {
+    listed = JSON.stringify(state.downloads);
+    const size = n => (n / 1048576).toFixed(1) + ' MB';
+    const nodes = state.downloads.map((d, n) => {
+      const status = d.state === 'running' ? `${size(d.received)}${d.total > 0 ? ' of ' + size(d.total) : ''}` : d.state;
+      const act = action => () => send('download', { n, action });
+      const node = element('div', 'hit', d.name);
+      const actions = element('div', 'choice');
+      actions.append(...(d.state === 'running' ? [button('', 'Cancel', act('cancel'))]
+        : d.state === 'done' ? [button('', 'Open', act('open')), button('', 'Show in folder', act('show'))] : []));
+      node.append(element('small', '', status), actions);
+      return node;
+    }).reverse();
+    $('panel').replaceChildren(element('h2', '', 'DOWNLOADS'), ...(nodes.length ? nodes : [element('div', 'hit', 'Nothing downloaded yet')]));
+  }
+
+  // Colours are a name, or `h<degrees>` for a picked hue.
+  const hue = colour => /^h\d+$/.test(colour) ? colour.slice(1) : null;
+  function paint(dot, colour) {
+    if (hue(colour) === null) dot.dataset.c = colour;
+    else dot.style.background = `hsl(${hue(colour)} 55% 68%)`;
+  }
+
+  function showMenu(tab) {
+    const folders = [...new Set(state.tabs.map(t => t.folder).filter(f => f && f !== tab.folder))];
+    const file = name => { setOpen(null); send('folder', { id: tab.id, name }); };
+    const name = element('input', '');
+    name.placeholder = 'New folder name, then Enter';
+    name.onkeydown = event => { if (event.key === 'Enter' && name.value.trim()) file(name.value); };
+    const item = (text, cmd) => button('item', text, () => { setOpen(null); send(cmd, { id: tab.id }); });
+    $('menu').replaceChildren(
+      element('div', 'hit', tab.title || tab.url || 'New tab'),
+      item(tab.pinned ? 'Unpin' : 'Pin', 'pin'),
+      ...(tab.id === state.active ? [] : [item('Open beside the current tab', 'split')]),
+      item(tab.muted ? 'Unmute' : 'Mute', 'mute'),
+      item(tab.awake ? 'Let this site sleep' : 'Keep this site awake', 'awake'),
+      ...(state.spaces.length > 1 ? [item('Move to the next space', 'move')] : []),
+      ...folders.map(f => button('item', `Move to folder ${f}`, () => file(f))),
+      ...(tab.folder ? [button('item', 'Remove from folder', () => file(''))] : []),
+      name,
+      item('Close tab', 'close'),
+      button('item', 'Cancel', () => setOpen(null)));
+    setOpen('menu');
+  }
+
+  function row(label, control) {
+    const node = element('label', 'row', label);
+    node.append(control);
+    return node;
+  }
+  function choice(key, current, options) {
+    const group = element('div', 'choice');
+    group.append(...options.map(([value, text]) => {
+      const node = button(String(value) === String(current) ? 'current' : '', text, () => {
+        send('set', { key, value: String(value) });
+        group.querySelector('.current')?.classList.remove('current');
+        node.classList.add('current');
+      });
+      return node;
+    }));
+    return group;
+  }
+  function section(title, ...children) {
+    const node = element('section', '');
+    node.append(element('h2', '', title), ...children);
+    return node;
+  }
+  function renameBox(n) {
+    const input = element('input', '');
+    input.value = state.spaces[n].name;
+    input.maxLength = 24;
+    input.placeholder = 'Space name';
+    input.onchange = () => send('renameSpace', { n, name: input.value });
+    input.onkeydown = event => { if (event.key === 'Enter') { send('renameSpace', { n, name: input.value }); setOpen(null); } };
+    return input;
+  }
+  const deleteSpace = n => button('item', 'Delete space (tabs are kept)', () => { setOpen(null); send('deleteSpace', { n }); });
+  function spaceMenu(n) {
+    const name = renameBox(n);
+    $('menu').replaceChildren(
+      element('h2', '', 'RENAME SPACE'), name,
+      ...(state.spaces.length > 1 ? [deleteSpace(n)] : []),
+      button('item', 'Done', () => setOpen(null)));
+    setOpen('menu');
+    name.select();
+  }
+  function check(key, on) {
+    const box = element('input', 'switch');
+    box.type = 'checkbox';
+    box.checked = on;
+    box.onchange = () => send('set', { key, value: String(box.checked) });
+    return box;
+  }
+
+  function settingsPanel() {
+    const space = state.spaces[state.space];
+    const colours = element('div', 'row');
+    const pick = (name, dot) => {
+      send('colour', { name });
+      colours.querySelector('.current')?.classList.remove('current');
+      dot?.classList.add('current');
+    };
+    colours.append(...COLOURS.map(name => {
+      const dot = button('dot' + (space.colour === name ? ' current' : ''), '', () => pick(name, dot));
+      dot.dataset.c = name;
+      dot.title = name;
+      return dot;
+    }));
+    const slider = element('input', '');
+    slider.type = 'range';
+    slider.min = 0;
+    slider.max = 359;
+    slider.value = hue(space.colour) ?? 210;
+    slider.title = 'Pick any colour';
+    // Preview while dragging, save once on release.
+    slider.oninput = () => document.body.style.setProperty('--bg', background('h' + slider.value));
+    slider.onchange = () => pick('h' + slider.value);
+    const css = element('textarea', '');
+    css.value = state.css ?? '';
+    css.placeholder = state.host ? 'body { font-size: 18px }' : 'Open a website first';
+    css.disabled = !state.host;
+    $('panel').replaceChildren(
+      section('SEARCH ENGINE',
+        choice('engine', state.engine || 'google', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['bing', 'Bing'], ['brave', 'Brave']])),
+      section('LOOK',
+        row('Tabs across the top', check('top', state.top)),
+        row('Favicons as letters', check('letters', state.letters)),
+        row('Darken light pages', check('darkPages', state.darkPages))),
+      section('THIS SPACE', renameBox(state.space), colours, slider,
+        ...(state.spaces.length > 1 ? [deleteSpace(state.space)] : [])),
+      section('CLOSE IDLE TABS AFTER',
+        choice('closeHours', state.closeHours, [[0, 'Never'], [12, '12 h'], [24, '1 day'], [168, '1 week']])),
+      section(`YOUR CSS FOR ${state.host || 'THIS SITE'}`, css,
+        button('item', 'Save CSS and reload', () => send('style', { css: css.value }))),
+      section('DATA',
+        button('item', 'Import bookmarks from Chrome, Edge, Brave', () => send('import')),
+        element('div', 'hit', `${state.total.toLocaleString()} ads and trackers blocked`)));
+  }
+
+  function libraryPanel() {
+    const search = element('input', '');
+    search.placeholder = 'Search bookmarks and history';
+    search.oninput = () => send('library', { q: search.value });
+    const results = element('div', '');
+    results.id = 'results';
+    results.style.display = 'contents';
+    $('panel').replaceChildren(search, results, button('item', 'Clear history', () => send('forget')));
+    search.focus();
+    send('library', { q: '' });
+  }
+  function showLibrary() {
+    const entry = visit => {
+      const node = button('hit', visit.title || visit.url, () => { setOpen(null); send('go', { text: visit.url }); });
+      node.append(element('small', '', visit.url));
+      return node;
+    };
+    $('results')?.replaceChildren(
+      element('h2', '', 'BOOKMARKS'), ...found.bookmarks.map(entry),
+      element('h2', '', 'HISTORY'), ...found.history.map(entry));
+  }
+
+  const background = colour => hue(colour) === null ? `var(--${colour})`
+    : `light-dark(hsl(${hue(colour)} 45% 91%), hsl(${hue(colour)} 22% 15%))`;
+
+  let leaving = 0, drawnSpace, known = new Set();
+  const born = new Map();
+
+  function render() {
+    const folded = state.folded && !state.top && !open;
+    document.body.classList.toggle('folded', folded);
+    document.body.classList.toggle('top', state.top);
+    document.body.classList.toggle('letters', state.letters);
+    document.body.style.setProperty('--bg', background(state.spaces[state.space].colour));
+    $('spaceName').textContent = state.spaces[state.space].name;
+    $('addSpace').hidden = state.spaces.length >= 6;
+    $('peek').hidden = !state.peek;
+    if (open === 'downloads' && JSON.stringify(state.downloads) !== listed) downloadsPanel();
+    $('fold').hidden = state.top;
+    $('back').disabled = !state.canBack;
+    $('forward').disabled = !state.canForward;
+    const current = state.tabs.find(t => t.id === state.active);
+    $('reload').innerHTML = current?.loading ? STOP : RELOAD;
+    const address = $('address');
+    if (shownTab !== state.active || document.activeElement !== address) {
+      if (shownTab !== state.active) clearSuggestions();
+      address.value = current?.url ?? '';
+      shownTab = state.active;
+    }
+    const web = state.host !== '';
+    $('shield').disabled = !web;
+    $('shield').classList.toggle('on', web && state.shield);
+    $('shield').querySelector('.label').textContent =
+      !web ? 'Blocker ready' : state.shield ? `${state.blocked} blocked on this page` : 'Blocking off for this site';
+    $('bookmark').textContent = state.bookmarked ? '★' : '☆';
+    $('spaces').replaceChildren(...state.spaces.map((space, n) => {
+      const dot = button('dot' + (n === state.space ? ' current' : ''), '', () => send('space', { n }));
+      paint(dot, space.colour);
+      dot.title = `${space.name} (right-click to rename or delete)`;
+      dot.oncontextmenu = event => { event.preventDefault(); spaceMenu(n); };
+      return dot;
+    }));
+    // Rebuild the tab list only when it changed, so clicks are not lost to redraws.
+    const key = JSON.stringify([state.tabs, state.active, state.letters, state.split, state.collapsed, folded]);
+    if (key !== drawn && !leaving) {
+      // Let closed tabs animate away before the list is rebuilt.
+      const ids = new Set(state.tabs.map(t => t.id));
+      const gone = state.space === drawnSpace
+        ? [...document.querySelectorAll('.tab[data-id]')].filter(node => !ids.has(+node.dataset.id) && !node.classList.contains('leave')) : [];
+      if (gone.length) {
+        gone.forEach(node => node.classList.add('leave'));
+        leaving = setTimeout(() => { leaving = 0; render(); }, 170);
+        return;
+      }
+      // Only tabs that are new to this space slide in, not a whole list after switching.
+      if (state.space === drawnSpace) {
+        for (const id of ids) if (!known.has(id)) born.set(id, performance.now());
+      }
+      known = ids;
+      drawnSpace = state.space;
+      drawn = key;
+      $('pins').replaceChildren(...state.tabs.filter(t => t.pinned && !t.folder).map(tabNode));
+      const groups = Map.groupBy(state.tabs.filter(t => t.folder), t => t.folder);
+      const nodes = [...groups].flatMap(([name, tabs]) => {
+        const closed = !folded && state.collapsed.includes(name);
+        const head = button('folder', `${closed ? '▸' : '▾'} ${name}`, () => send('collapse', { name }));
+        return [head, ...(closed ? [] : tabs.map(tabNode))];
+      });
+      $('list').replaceChildren(...nodes, ...state.tabs.filter(t => !t.pinned && !t.folder).map(tabNode));
+    }
+  }
+
+  // The top bar is short, so it grows while suggestions are showing.
+  function clearSuggestions() {
+    hits = []; chosen = -1; $('suggest').replaceChildren();
+    if (open === 'suggest') { open = null; document.body.classList.remove('open'); send('overlay', { open: false }); }
+  }
+
+  function go(text) {
+    clearSuggestions();
+    $('address').blur();
+    send('go', { text });
+  }
+
+  function showSuggestions() {
+    $('suggest').replaceChildren(...hits.map((hit, i) => {
+      const node = element('button', 'hit' + (i === chosen ? ' chosen' : ''), hit.title || hit.url);
+      node.append(element('small', '', hit.url));
+      node.onmousedown = event => { event.preventDefault(); go(hit.url); };
+      return node;
+    }));
+    if (state.top && hits.length && !open) { open = 'suggest'; document.body.classList.add('open'); send('overlay', { open: true }); }
+  }
+
+  const address = $('address');
+  address.oninput = () => send('suggest', { text: address.value });
+  address.onfocus = () => { if (open) setOpen(null); address.select(); };
+  address.onblur = () => clearSuggestions();
+  address.onkeydown = event => {
+    if (event.key === 'Enter') go(chosen >= 0 ? hits[chosen].url : address.value);
+    else if (event.key === 'Escape') { clearSuggestions(); address.blur(); render(); }
+    else if (hits.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      chosen = (chosen + step + hits.length + 2) % (hits.length + 1) - 1;
+      showSuggestions();
+    }
+  };
+  addEventListener('keydown', event => { if (event.key === 'Escape') setOpen(null); });
+
+  for (const id of ['fold', 'back', 'forward', 'reload', 'shield', 'new', 'bookmark', 'split', 'reader', 'float', 'capture', 'private', 'peekKeep', 'peekClose'])
+    $(id).onclick = () => { setOpen(null); send(id); };
+  $('addSpace').onclick = () => { setOpen(null); send('newSpace'); };
+  $('spaceName').onclick = () => spaceMenu(state.space);
+  $('downloads').onclick = () => toggle('downloads');
+  $('library').onclick = () => toggle('library');
+  $('settings').onclick = () => toggle('settings');
+
+  host.addEventListener('message', ({ data }) => {
+    if (data.type === 'state') {
+      const tabChanged = state && state.active !== data.active;
+      state = data;
+      if (tabChanged && open) setOpen(null);
+      render();
+    }
+    else if (data.type === 'focus') { address.focus(); address.select(); }
+    else if (data.type === 'panel') toggle(data.name);
+    else if (data.type === 'library') { found = data; showLibrary(); }
+    else if (data.type === 'toast') {
+      $('toast').textContent = data.text;
+      $('toast').hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => $('toast').hidden = true, 4000);
+    }
+    else if (data.type === 'suggest' && data.for === address.value && document.activeElement === address) {
+      hits = data.items; chosen = -1; showSuggestions();
+    }
+  });
+  send('ready');
+</script>
