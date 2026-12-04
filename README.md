@@ -73,6 +73,8 @@ Everything is stored in `%LOCALAPPDATA%\Quiet`. Delete that folder to start fres
 
 ## Licences
 
+Pebble is licensed under the GNU General Public License v3.0; see [LICENSE](LICENSE).
+
 EasyList and EasyPrivacy are © their authors, dual licensed GPLv3 / CC BY-SA 3.0
 (<https://easylist.to/pages/licence.html>). uBlock Origin's filters and scriptlets (release 1.77.4)
 are GPLv3 (<https://github.com/gorhill/uBlock>), so a copy of Pebble that you share must follow
