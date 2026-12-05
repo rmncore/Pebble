@@ -108,6 +108,11 @@ pub fn attach(view: &ICoreWebView2) -> windows::core::Result<()> {
         view.add_PermissionRequested(
             &PermissionRequestedEventHandler::create(Box::new(|_, args| {
                 let Some(args) = args else { return Ok(()) };
+                // WebView2 would otherwise keep the answer in the profile for good, and Pebble
+                // has no setting to undo it. Ask again on the next visit instead.
+                if let Ok(args) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    let _ = args.SetSavesInProfile(false);
+                }
                 let deferral = args.GetDeferral()?;
                 defer(move || {
                     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
