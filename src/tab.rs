@@ -1,6 +1,6 @@
 //! Creating the WebViews and reacting to what happens inside them.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
@@ -122,10 +122,14 @@ pub fn start(hwnd: HWND) {
         move |result, env| {
             match result.and_then(|()| env.ok_or_else(windows::core::Error::empty)) {
                 Ok(env) => {
-                    app(|a| a.env = Some(env));
+                    watch_browser(&env);
+                    app(|a| {
+                        a.env = Some(env);
+                        a.restart_tries = 0;
+                    });
                     create_sidebar(hwnd);
                 }
-                Err(e) => fatal(hwnd, &e),
+                Err(e) => failed_start(hwnd, &e),
             }
             Ok(())
         },
@@ -140,7 +144,142 @@ pub fn start(hwnd: HWND) {
         )
     };
     if let Err(e) = created {
-        fatal(hwnd, &e);
+        failed_start(hwnd, &e);
+    }
+}
+
+/// Gives up at once on the first start, but keeps trying for a while after a runtime crash: the
+/// old browser process can hold the profile for a moment after it dies.
+fn failed_start(hwnd: HWND, error: &windows::core::Error) {
+    let retry = app(|a| {
+        let retry = (1..5).contains(&a.restart_tries);
+        if retry {
+            a.restart_at = Some(Instant::now() + Duration::from_secs(2));
+        }
+        retry
+    });
+    if !retry {
+        fatal(hwnd, error);
+    }
+}
+
+/// Starts a new runtime once the crashed one has gone, or once waiting for it took too long.
+pub fn restart() {
+    let Some(hwnd) = app(|a| {
+        a.restart_at.take()?;
+        a.restart_tries += 1;
+        Some(a.hwnd)
+    }) else {
+        return;
+    };
+    start(hwnd);
+}
+
+fn watch_browser(env: &ICoreWebView2Environment) {
+    let Ok(env) = env.cast::<ICoreWebView2Environment5>() else { return };
+    let mut token = 0i64;
+    unsafe {
+        let _ = env.add_BrowserProcessExited(
+            &BrowserProcessExitedEventHandler::create(Box::new(|_, _| {
+                crate::defer(restart);
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+/// The runtime's browser process died and took every WebView with it. Everything is let go and
+/// the tabs fall asleep, keeping their addresses; a new runtime brings back the ones on screen.
+fn browser_lost() {
+    let Some(controllers) = app(|a| {
+        // Every WebView reports the same failure; only the first one counts.
+        a.env.take()?;
+        a.restart_at = Some(Instant::now() + Duration::from_secs(3));
+        a.auto_float = None;
+        a.overlay = false;
+        a.dirty = true;
+        for d in a.downloads.iter_mut().filter(|d| d.state == "running") {
+            d.state = "failed";
+        }
+        let mut controllers: Vec<_> = a.ui.take().into_iter().map(|u| u.0).collect();
+        for t in &mut a.tabs {
+            t.creating = false;
+            t.loading = false;
+            controllers.extend(t.view.take().map(|v| v.0));
+        }
+        Some(controllers)
+    }) else {
+        return;
+    };
+    for controller in controllers {
+        unsafe {
+            let _ = controller.Close();
+        }
+    }
+}
+
+/// A page's renderer crashed or hung. The tab gets a fresh WebView if it is on screen, and
+/// otherwise sleeps until it is selected.
+fn renderer_lost(id: u32) {
+    let Some((controller, shown)) = app(|a| {
+        let shown = a.shown().contains(&id) || a.peek == Some(id);
+        let t = a.tab(id)?;
+        t.loading = false;
+        let view = t.view.take()?;
+        a.dirty = true;
+        Some((view.0, shown))
+    }) else {
+        return;
+    };
+    unsafe {
+        let _ = controller.Close();
+    }
+    if shown {
+        wake(id);
+    }
+}
+
+/// The sidebar's renderer crashed or hung: it is built again from scratch.
+fn sidebar_lost() {
+    let Some((hwnd, controller)) = app(|a| {
+        a.env.as_ref()?;
+        a.overlay = false;
+        a.dirty = true;
+        Some((a.hwnd, a.ui.take()?.0))
+    }) else {
+        return;
+    };
+    unsafe {
+        let _ = controller.Close();
+    }
+    create_sidebar(hwnd);
+}
+
+/// Reports crashed runtime processes. `tab` is `None` for the sidebar.
+fn watch_process(view: &ICoreWebView2, tab: Option<u32>) -> windows::core::Result<()> {
+    let mut token = 0i64;
+    unsafe {
+        view.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                args.ProcessFailedKind(&mut kind)?;
+                // The runtime brings back its own GPU and utility processes, and a crashed
+                // frame only blanks that frame.
+                match kind {
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => crate::defer(browser_lost),
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                    | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => match tab {
+                        Some(id) => crate::defer(move || renderer_lost(id)),
+                        None => crate::defer(sidebar_lost),
+                    },
+                    _ => {}
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
     }
 }
 
@@ -176,7 +315,10 @@ fn create_sidebar(hwnd: HWND) {
         let Some((controller, view)) = view else {
             return fatal(hwnd, &windows::core::Error::from_thread());
         };
-        if let Err(e) = setup_sidebar(&view).and_then(|()| watch_keys(&controller)) {
+        let setup = setup_sidebar(&view)
+            .and_then(|()| watch_keys(&controller))
+            .and_then(|()| watch_process(&view, None));
+        if let Err(e) = setup {
             return fatal(hwnd, &e);
         }
         app(|a| a.ui = Some((controller, view.clone())));
@@ -509,6 +651,7 @@ pub fn hide_generic(id: u32, view: &ICoreWebView2) {
 /// Registers every event handler for a tab's WebView.
 fn attach(id: u32, controller: &ICoreWebView2Controller, view: &ICoreWebView2) -> windows::core::Result<()> {
     watch_keys(controller)?;
+    watch_process(view, Some(id))?;
     let mut token = 0i64;
     unsafe {
         replace::attach(view)?;
