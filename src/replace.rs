@@ -14,10 +14,15 @@ use crate::{address, app, defer, Cmd};
 
 /// Context menu entries worth keeping. Everything else is Edge branding or opens Edge panels.
 const MENU: &[&str] = &[
-    "back", "forward", "reload", "undo", "redo", "cut", "copy", "paste", "pasteAndMatchStyle",
-    "selectAll", "openLinkInNewWindow", "copyLinkLocation", "saveLinkAs", "copyImage",
-    "copyImageLocation", "saveImageAs", "saveMediaAs",
+    "back", "forward", "reload", "saveAs", "print", "undo", "redo", "cut", "copy", "paste",
+    "pasteAndMatchStyle", "selectAll", "emoji", "openLinkInNewWindow", "copyLinkLocation", "saveLinkAs",
+    "copyImage", "copyImageLocation", "saveImageAs", "saveMediaAs",
 ];
+
+/// Spelling suggestions and "Add to dictionary" come with names of their own.
+fn kept(name: &str) -> bool {
+    MENU.contains(&name) || name.starts_with("spell") || name == "addToDictionary"
+}
 const PEEK: usize = 900_001;
 const BESIDE: usize = 900_002;
 
@@ -40,7 +45,68 @@ fn read(get: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
 
 fn ask(text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     let hwnd = app(|a| a.hwnd);
-    unsafe { MessageBoxW(Some(hwnd), &HSTRING::from(text), w!("Pebble"), style) }
+    let answer = unsafe { MessageBoxW(Some(hwnd), &HSTRING::from(text), w!("Pebble"), style) };
+    refocus_page();
+    answer
+}
+
+/// A message box takes keyboard focus from the page, and the page then ignores typing even
+/// after a click because it still thinks it has focus. Moving focus to the sidebar and back
+/// resets that, the same as clicking the address bar and then the page.
+pub fn refocus_page() {
+    crate::focus_ui();
+    defer(crate::focus_tab);
+}
+
+/// How the page is named in dialogs; the start page, error page and local files have no host.
+fn site(uri: &str) -> String {
+    let host = address::host(uri);
+    if host.is_empty() {
+        "This page".into()
+    } else {
+        host
+    }
+}
+
+thread_local! {
+    /// Sites whose dialogs the user turned off, until Pebble restarts.
+    static QUIET: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    /// The site behind the last dialog, how many it opened in a row and when the last one closed.
+    static RECENT: std::cell::RefCell<(String, u32, Option<std::time::Instant>)> = Default::default();
+}
+
+/// Counts dialogs a site opens in quick succession and, from the third, offers to stop them.
+/// Returns true when the dialog should be skipped.
+fn too_many(from: &str) -> bool {
+    if QUIET.with(|q| q.borrow().contains(from)) {
+        return true;
+    }
+    let count = RECENT.with(|r| {
+        let mut r = r.borrow_mut();
+        let quick = r.2.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
+        if r.0 == from && quick {
+            r.1 += 1;
+        } else {
+            *r = (from.to_string(), 1, None);
+        }
+        r.1
+    });
+    if count < 3 {
+        return false;
+    }
+    let stop = ask(&format!("{from} keeps opening dialogs.
+
+Stop dialogs from this site until Pebble restarts?"), MB_YESNO);
+    if stop == IDYES {
+        QUIET.with(|q| q.borrow_mut().insert(from.to_string()));
+        return true;
+    }
+    RECENT.with(|r| r.borrow_mut().1 = 0);
+    false
+}
+
+fn dialog_closed() {
+    RECENT.with(|r| r.borrow_mut().2 = Some(std::time::Instant::now()));
 }
 
 pub fn attach(view: &ICoreWebView2) -> windows::core::Result<()> {
@@ -59,12 +125,12 @@ pub fn attach(view: &ICoreWebView2) -> windows::core::Result<()> {
 
         // The handlers only take a deferral: menus and dialogs run from the message loop.
         view.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(
-            &ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
-                let Some(args) = args else { return Ok(()) };
+            &ContextMenuRequestedEventHandler::create(Box::new(|view, args| {
+                let (Some(view), Some(args)) = (view, args) else { return Ok(()) };
                 args.SetHandled(true)?;
                 let deferral = args.GetDeferral()?;
                 defer(move || {
-                    let _ = menu(&args);
+                    let _ = menu(&view, &args);
                     let _ = deferral.Complete();
                 });
                 Ok(())
@@ -79,22 +145,45 @@ pub fn attach(view: &ICoreWebView2) -> windows::core::Result<()> {
                 defer(move || {
                     let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
                     let _ = args.Kind(&mut kind);
-                    let from = address::host(&read(|v| args.Uri(v)));
+                    let from = site(&read(|v| args.Uri(v)));
                     let message = read(|v| args.Message(v));
+                    // A leave-page check is always shown: skipping it would lose the user's work.
+                    if kind != COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD && too_many(&from) {
+                        let _ = deferral.Complete();
+                        return;
+                    }
                     let accept = match kind {
                         COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT => {
-                            ask(&format!("{from} says:\n\n{message}"), MB_OK);
+                            ask(&format!("{from} says:
+
+{message}"), MB_OK);
                             true
                         }
                         COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => {
-                            ask(&format!("{from} asks:\n\n{message}"), MB_OKCANCEL) == IDOK
+                            ask(&format!("{from} asks:
+
+{message}"), MB_OKCANCEL) == IDOK
                         }
                         COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => {
                             ask("Leave this page? Changes may be lost.", MB_OKCANCEL) == IDOK
                         }
-                        // Text prompts are dismissed.
-                        _ => false,
+                        _ => {
+                            let default = read(|v| args.DefaultText(v));
+                            let owner = app(|a| a.hwnd);
+                            let answer = crate::prompt::ask(owner, &format!("{from} asks:
+
+{message}"), &default);
+                            refocus_page();
+                            match answer {
+                                Some(text) => {
+                                    let _ = args.SetResultText(&HSTRING::from(text));
+                                    true
+                                }
+                                None => false,
+                            }
+                        }
                     };
+                    dialog_closed();
                     if accept {
                         let _ = args.Accept();
                     }
@@ -120,7 +209,7 @@ pub fn attach(view: &ICoreWebView2) -> windows::core::Result<()> {
                         COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "read your clipboard",
                         _ => "use an extra permission",
                     };
-                    let from = address::host(&read(|v| args.Uri(v)));
+                    let from = site(&read(|v| args.Uri(v))).replace("This page", "this page");
                     let yes = ask(&format!("Allow {from} to {what}?"), MB_YESNO | MB_DEFBUTTON2) == IDYES;
                     let _ = args.SetState(if yes {
                         COREWEBVIEW2_PERMISSION_STATE_ALLOW
@@ -146,7 +235,22 @@ pub fn attach(view: &ICoreWebView2) -> windows::core::Result<()> {
     Ok(())
 }
 
-fn menu(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> windows::core::Result<()> {
+/// Where the page asked for the menu, on screen. A menu opened from the keyboard (the Menu key
+/// or Shift+F10) appears at the text cursor or focused element rather than at the mouse.
+fn place(view: &ICoreWebView2, args: &ICoreWebView2ContextMenuRequestedEventArgs, hwnd: windows::Win32::Foundation::HWND) -> Option<POINT> {
+    unsafe {
+        let mut at = POINT::default();
+        args.Location(&mut at).ok()?;
+        let controller = app(|a| a.tabs.iter().find_map(|t| t.view.as_ref().filter(|v| &v.1 == view).map(|v| v.0.clone())))?;
+        let mut bounds = windows::Win32::Foundation::RECT::default();
+        controller.Bounds(&mut bounds).ok()?;
+        let mut point = POINT { x: bounds.left + at.x, y: bounds.top + at.y };
+        windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut point).ok().ok()?;
+        Some(point)
+    }
+}
+
+fn menu(view: &ICoreWebView2, args: &ICoreWebView2ContextMenuRequestedEventArgs) -> windows::core::Result<()> {
     unsafe {
         let popup = CreatePopupMenu()?;
         let target = args.ContextMenuTarget()?;
@@ -170,7 +274,18 @@ fn menu(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> windows::core::Res
                 gap = added;
                 continue;
             }
-            if !MENU.contains(&read(|v| item.Name(v)).as_str()) {
+            let name = read(|v| item.Name(v));
+            if !kept(&name) {
+                continue;
+            }
+            // Pebble opens these in a tab, not a window.
+            let label = match name.as_str() {
+                "openLinkInNewWindow" => "Open link in new tab".to_string(),
+                _ => read(|v| item.Label(v)),
+            };
+            // WebView2 hands spelling suggestions over unlabelled and fills them in later,
+            // which a native menu can't follow: leave them out rather than show blank rows.
+            if label.is_empty() {
                 continue;
             }
             if std::mem::take(&mut gap) {
@@ -181,14 +296,16 @@ fn menu(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> windows::core::Res
             let mut enabled = BOOL::default();
             item.IsEnabled(&mut enabled)?;
             let flags = if enabled.as_bool() { MF_STRING } else { MF_STRING | MF_GRAYED };
-            let label = read(|v| item.Label(v));
             AppendMenuW(popup, flags, id as usize, &HSTRING::from(label))?;
             added = true;
         }
 
-        let mut at = POINT::default();
-        GetCursorPos(&mut at)?;
         let hwnd = app(|a| a.hwnd);
+        let at = place(view, args, hwnd).unwrap_or_else(|| {
+            let mut at = POINT::default();
+            let _ = GetCursorPos(&mut at);
+            at
+        });
         let chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, hwnd, None).0;
         let _ = DestroyMenu(popup);
         match chosen as usize {

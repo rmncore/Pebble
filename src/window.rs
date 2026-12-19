@@ -144,7 +144,7 @@ unsafe fn raise(parent: HWND, bounds: RECT) {
 
 /// Places the sidebar and the tabs on screen. All sizes are physical pixels.
 pub fn layout() {
-    let (hwnd, ui, views, side, top, full) = app(|a| {
+    let (hwnd, ui, views, side, ui_side, top, full) = app(|a| {
         let shown = a.shown();
         let views: Vec<_> = a
             .tabs
@@ -156,10 +156,16 @@ pub fn layout() {
                 Some((view, slot.map(|s| (s as i32, shown.len() as i32)), t.audio, peek))
             })
             .collect();
+        // A folded sidebar that opens a panel or menu grows over the page instead of pushing it
+        // aside, so the page does not jump while you search it.
         let side = match a.store.top {
             true => 0,
-            false if a.store.folded && !a.overlay => SIDEBAR_FOLDED,
+            false if a.store.folded => SIDEBAR_FOLDED,
             false => SIDEBAR,
+        };
+        let ui_side = match a.store.top {
+            false if a.overlay => SIDEBAR,
+            _ => side,
         };
         let top = match a.store.top {
             false => 0,
@@ -167,7 +173,7 @@ pub fn layout() {
             true => TOPBAR,
         };
         let ui = a.ui.as_ref().map(|u| u.0.clone());
-        (a.hwnd, ui, views, side, top, a.window_full || a.page_full)
+        (a.hwnd, ui, views, side, ui_side, top, a.window_full || a.page_full)
     });
     unsafe {
         if IsIconic(hwnd).as_bool() {
@@ -178,15 +184,19 @@ pub fn layout() {
             return;
         }
         let scale = |v: i32| v * GetDpiForWindow(hwnd) as i32 / 96;
-        let (side, top) = if full { (0, 0) } else { (scale(side), scale(top)) };
+        let (side, ui_side, top) = if full { (0, 0, 0) } else { (scale(side), scale(ui_side), scale(top)) };
+        let mut over = None;
         if let Some(ui) = ui {
             let bounds = if top > 0 {
                 RECT { bottom: top, ..area }
             } else {
-                RECT { right: side, ..area }
+                RECT { right: ui_side, ..area }
             };
             let _ = ui.SetBounds(bounds);
             let _ = ui.SetIsVisible(!full);
+            if ui_side > side {
+                over = Some(bounds);
+            }
         }
         // The peek is added last, so it is last in this list.
         for ((controller, view), slot, audio, peek) in views {
@@ -219,6 +229,9 @@ pub fn layout() {
                     tab::set_low_memory(&view, !audio);
                 }
             }
+        }
+        if let Some(bounds) = over {
+            raise(hwnd, bounds);
         }
     }
 }

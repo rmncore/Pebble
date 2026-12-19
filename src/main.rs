@@ -10,6 +10,7 @@
 mod address;
 mod blocker;
 mod extras;
+mod prompt;
 mod replace;
 mod scriptlets;
 mod store;
@@ -140,6 +141,12 @@ pub struct App {
     pub downloads: Vec<replace::Download>,
     /// The page whose video floated because the user left for another program.
     pub auto_float: Option<ICoreWebView2>,
+    /// When another program came to the front. A video floats only if that lasts.
+    pub left_at: Option<Instant>,
+    /// When to start a new WebView2 runtime after the old one died, if it has not said it is gone.
+    pub restart_at: Option<Instant>,
+    /// Failed attempts at starting the runtime again.
+    pub restart_tries: u8,
 }
 
 thread_local! {
@@ -303,7 +310,15 @@ fn active_view() -> Option<(ICoreWebView2Controller, ICoreWebView2)> {
     })
 }
 
-fn focus_ui() {
+/// The page the user is looking at: the peek when one is open, otherwise the active tab.
+fn shown_view() -> Option<(ICoreWebView2Controller, ICoreWebView2)> {
+    app(|a| {
+        let id = a.peek.unwrap_or(a.active);
+        a.tab(id).and_then(|t| t.view.clone())
+    })
+}
+
+pub fn focus_ui() {
     if let Some(ui) = app(|a| a.ui.as_ref().map(|u| u.0.clone())) {
         unsafe {
             let _ = ui.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -374,10 +389,33 @@ pub fn select(id: u32) {
 /// A playing video floats while another program is in front, and returns with the user.
 pub fn app_switched(active: bool) {
     if active {
+        app(|a| a.left_at = None);
         if let Some(view) = app(|a| a.auto_float.take()) {
             extras::float_video(&view, false);
         }
         return;
+    }
+    // Waits a moment: a notification or a quick Alt+Tab should not float the video.
+    app(|a| a.left_at = Some(Instant::now()));
+}
+
+/// Floats the playing video once the user has really been in another program for a while.
+fn float_if_away() {
+    let away = app(|a| a.left_at.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(1500)));
+    if !away {
+        return;
+    }
+    let hwnd = app(|a| {
+        a.left_at = None;
+        a.hwnd
+    });
+    // Windows Pebble itself opened, such as the print dialog, do not count as leaving.
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GetWindow, GA_ROOTOWNER, GW_OWNER};
+        let front = GetForegroundWindow();
+        if front == hwnd || GetAncestor(front, GA_ROOTOWNER) == hwnd || GetWindow(front, GW_OWNER).is_ok_and(|o| o == hwnd) {
+            return;
+        }
     }
     let Some(view) = app(|a| {
         // A fullscreen video may be playing on a second monitor.
@@ -408,6 +446,31 @@ fn new_tab(url: &str, private: bool) -> u32 {
     });
     select(id);
     id
+}
+
+/// Closes a tab the way the user asked for it: a page with unsaved work first gets to ask
+/// "Leave this page?". WebView2 skips that question on `Close()`, so the tab first leaves for a
+/// blank page, which runs the page's own check, and closes once that navigation finishes.
+pub fn request_close(id: u32) {
+    let view = app(|a| {
+        let peeked = a.peek == Some(id);
+        let t = a.tab(id)?;
+        let page = t.saved.url.starts_with("http") || t.saved.url.starts_with("file:");
+        if peeked || t.failed || !page {
+            return None;
+        }
+        let view = t.view.clone()?;
+        t.closing = true;
+        Some(view)
+    });
+    match view {
+        Some((_, view)) => unsafe {
+            if view.Navigate(&HSTRING::from(tab::CLOSING_URL)).is_err() {
+                close_tab(id);
+            }
+        },
+        None => close_tab(id),
+    }
 }
 
 pub fn close_tab(id: u32) {
@@ -583,7 +646,7 @@ fn run(cmd: Cmd) {
         Cmd::Private => {
             new_tab("", true);
         }
-        Cmd::Close { id } => close_tab(id.unwrap_or_else(|| app(|a| a.peek.unwrap_or(a.active)))),
+        Cmd::Close { id } => request_close(id.unwrap_or_else(|| app(|a| a.peek.unwrap_or(a.active)))),
         Cmd::Reopen => {
             let id = app(|a| {
                 let mut saved = a.closed.pop()?;
@@ -862,32 +925,53 @@ fn run(cmd: Cmd) {
             select(active);
         }
         Cmd::Reader => {
-            if let Some((_, view)) = active_view() {
+            if let Some((_, view)) = shown_view() {
                 tab::run_script(&view, extras::READER);
             }
         }
         Cmd::Print => {
-            if let Some((_, view)) = active_view() {
+            if let Some((_, view)) = shown_view() {
                 tab::print(&view);
             }
         }
         Cmd::Zoom { step } => {
-            if let Some((controller, _)) = active_view() {
+            if let Some((controller, _)) = shown_view() {
                 unsafe {
                     let mut factor = 1.0;
                     let _ = controller.ZoomFactor(&mut factor);
+                    // The same steps Ctrl+mouse wheel uses, so mixing the two stays on round values.
+                    const LEVELS: [f64; 14] = [0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
                     let next = match step {
                         0 => 1.0,
-                        s => (factor + 0.1 * f64::from(s)).clamp(0.3, 3.0),
+                        s if s > 0 => LEVELS.iter().copied().find(|&l| l > factor + 0.005).unwrap_or(3.0),
+                        _ => LEVELS.iter().rev().copied().find(|&l| l < factor - 0.005).unwrap_or(0.33),
                     };
                     let _ = controller.SetZoomFactor(next);
+                    // WebView2 doesn't report zoom set from here, so it is remembered here.
+                    app(|a| {
+                        let id = a.peek.unwrap_or(a.active);
+                        tab::remember_zoom(a, id, next)
+                    });
                     toast(format!("Zoom {}%", (next * 100.0).round()));
                 }
             }
         }
         Cmd::Find { text, back } => {
-            if let (Some((_, view)), Ok(text)) = (active_view(), serde_json::to_string(&text)) {
-                tab::run_script(&view, &format!("window.find({text},false,{back},true)"));
+            if let (Some((_, view)), Ok(text)) = (shown_view(), serde_json::to_string(&text)) {
+                // Reports whether anything matched and how often, so the find box can say so.
+                // A failed search also clears the last match so it no longer looks found.
+                let script = format!(
+                    "(() => {{ const t = {text}; const found = window.find(t, false, {back}, true);                      if (!found) getSelection().removeAllRanges();                      const body = (document.body ? document.body.innerText : '').toLowerCase();                      const q = t.toLowerCase(); let count = 0, at = 0;                      while (q && (at = body.indexOf(q, at)) !== -1) {{ count++; at += q.length; }}                      return {{ found, count }}; }})()"
+                );
+                let done = webview2_com::ExecuteScriptCompletedHandler::create(Box::new(|_, json: String| {
+                    let result: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                    let (found, count) = (result["found"].as_bool().unwrap_or(false), result["count"].as_u64().unwrap_or(0));
+                    defer(move || push_ui(&json!({ "type": "found", "found": found, "count": count })));
+                    Ok(())
+                }));
+                unsafe {
+                    let _ = view.ExecuteScript(&HSTRING::from(script), &done);
+                }
             }
         }
         Cmd::Folder { id, name } => app(|a| {
@@ -985,6 +1069,7 @@ fn hide_late_ads() {
 /// or closes them.
 pub fn tick() {
     push_state();
+    float_if_away();
     hide_late_ads();
     let ui = app(|a| a.ui.as_ref().map(|u| u.1.clone()));
     if let Some(window) = ui.and_then(|view| extras::float_window(&view)) {
@@ -1023,6 +1108,9 @@ pub fn tick() {
         }
     }
     expired.into_iter().for_each(close_tab);
+    if app(|a| a.restart_at.is_some_and(|at| Instant::now() >= at)) {
+        tab::restart();
+    }
     if save {
         save_now();
     }
@@ -1035,10 +1123,28 @@ pub fn save_now() {
     });
 }
 
+/// A release build aborts on panic without a word, so the reason goes to crash.log first.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let dir = store::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let _ = writeln!(file, "[{secs}] pebble {}: {info}", env!("CARGO_PKG_VERSION"));
+        }
+        default(info);
+    }));
+}
+
 fn main() -> windows::core::Result<()> {
     if window::focus_existing_instance() {
         return Ok(());
     }
+    log_panics();
     blocker::warm_up();
 
     let store = Store::load();
