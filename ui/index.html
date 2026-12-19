@@ -83,8 +83,12 @@
   @keyframes pin-in { from { opacity: 0; transform: scale(.5); } }
   @keyframes pin-out { to { opacity: 0; transform: scale(.5); } }
   @keyframes appear { from { opacity: 0; transform: translateY(6px); } }
-  .tab.enter { animation: tab-in .22s ease-out backwards; overflow: hidden; }
+  @keyframes vanish { to { opacity: 0; transform: translateY(4px); } }
+  @keyframes fade-in { from { opacity: 0; } }
+  .tab.enter { animation: tab-in .24s cubic-bezier(.2, .8, .2, 1) backwards; overflow: hidden; }
   .tab.leave { animation: tab-out .16s ease-in forwards; overflow: hidden; pointer-events: none; }
+  :is(#panel, #menu).closing { animation: vanish .13s ease-in forwards !important; pointer-events: none; }
+  .back { animation: fade-in .16s ease-out; }
   body.top #list .tab.enter { animation-name: tab-in-wide; }
   body.top #list .tab.leave { animation-name: tab-out-wide; }
   #pins .tab.enter { animation-name: pin-in; }
@@ -101,6 +105,55 @@
   #panel h2 { font-size: 11px; font-weight: 600; color: var(--dim); margin-top: 6px; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
   .item { text-align: left; padding: 0 10px; flex: none; }
+
+  /* Panel header, shared by downloads and settings. */
+  .panel-head { display: flex; align-items: center; gap: 8px; padding: 0 0 2px 4px; flex: none; grid-column: 1 / -1; }
+  .panel-head h1 { font-size: 15px; font-weight: 600; }
+  .panel-head .count { flex: 1; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .panel-head button { color: var(--dim); }
+
+  /* Downloads. */
+  .dls { display: flex; flex-direction: column; gap: 6px; flex: none; }
+  .dl { display: grid; grid-template-columns: 34px 1fr auto; column-gap: 10px; row-gap: 1px; align-items: center;
+        padding: 9px 8px 9px 10px; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px #0000000f; flex: none; transition: background .12s; }
+  .dl.done { cursor: pointer; }
+  .dl.done:hover { background: color-mix(in srgb, var(--card), var(--fg) 5%); }
+  .dl .type { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+              font-size: 9px; font-weight: 700; letter-spacing: .3px; color: #fff; background: var(--t); }
+  .dl.failed .type { filter: grayscale(1); opacity: .6; }
+  .dl .name { grid-column: 2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+  .dl .meta { grid-column: 2; color: var(--dim); font-size: 11.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .dl.failed .meta { color: #d1453b; }
+  .dl .acts { grid-column: 3; grid-row: 1 / span 2; display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
+  .dl:is(:hover, :focus-within, .running) .acts { opacity: 1; }
+  .dl .acts button { height: 28px; min-width: 28px; color: var(--dim); }
+  .dl .bar { grid-column: 1 / -1; height: 4px; margin-top: 7px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .dl .bar i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--on); transition: width .4s ease-out; }
+  .dl .bar.unknown i { width: 30%; animation: sweep 1.2s ease-in-out infinite; }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 36px 12px; color: var(--dim); text-align: center; flex: none; }
+  .empty .glyph svg { width: 30px; height: 30px; stroke-width: 1.3; margin-bottom: 6px; }
+  .empty b { color: var(--fg); font-weight: 600; }
+
+  /* Settings cards. */
+  section.card { gap: 10px; padding: 12px; }
+  .card-head { display: flex; align-items: flex-start; gap: 10px; }
+  .card-head .glyph { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--card); }
+  #panel .card-head h2 { margin: 0; font-size: 13px; color: var(--fg); line-height: 28px; }
+  .card-head h2:has(+ small) { line-height: 16px; margin-top: -1px; }
+  .card-head small, .row small { display: block; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
+  .row .text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  label.row { cursor: pointer; min-height: 32px; }
+  .hint { color: var(--dim); font-size: 11.5px; margin-bottom: -4px; }
+  .choice button { transition: background .15s, color .15s; }
+  .choice button.current { outline: 0; background: var(--fg); color: Canvas; }
+  .card .item { background: var(--card); text-align: center; }
+  .card .item.primary { background: var(--on); color: #fff; font-weight: 600; }
+  .card .item:hover:not(:disabled) { background: color-mix(in srgb, var(--card), var(--fg) 7%); }
+  .card .item.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--on), #000 12%); }
+  .stat { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; padding: 2px 2px 0; }
+  .stat b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--dim); font-size: 12px; }
   #toast { position: fixed; left: 8px; right: 8px; bottom: 44px; padding: 8px 10px; border-radius: 8px; background: Canvas; color: CanvasText; box-shadow: 0 2px 10px #0005; overflow-wrap: anywhere; z-index: 2; }
   body.open :is(#pins, #list, #new, #suggest) { display: none; }
   body.top .tab.nested { margin-left: 0; }
@@ -197,54 +250,133 @@
     return node;
   }
 
+  // Tab nodes live as long as their tab and are updated in place, so favicons, the loading
+  // pulse, hover states and slide-in animations are not restarted by every state update.
+  const tabNodes = new Map();
   function tabNode(tab) {
-    const name = tab.title || tab.url || (tab.private ? 'Private tab' : 'New tab');
-    const node = element('div', 'tab');
-    node.dataset.id = tab.id;
-    // A rebuild part way through the animation resumes it where it was.
-    const age = performance.now() - (born.get(tab.id) ?? -1000);
-    if (age < 220) {
-      node.classList.add('enter');
-      node.style.animationDelay = `${-age}ms`;
+    let node = tabNodes.get(tab.id);
+    if (!node) {
+      node = element('div', 'tab');
+      node.dataset.id = tab.id;
+      if (animateNew) {
+        node.classList.add('enter');
+        node.addEventListener('animationend', () => node.classList.remove('enter'), { once: true });
+      }
+      const icon = element('span', 'icon');
+      const sound = button('sound', '', () => send('mute', { id: node.tab.id }));
+      const close = button('close', '×', () => send('close', { id: node.tab.id }));
+      close.title = 'Close tab (Ctrl+W)';
+      node.append(icon, element('span', 'title'), element('span', 'badge'), sound, close);
+      node.onclick = () => send('select', { id: node.tab.id });
+      node.onauxclick = event => { if (event.button === 1) send('close', { id: node.tab.id }); };
+      node.oncontextmenu = event => { event.preventDefault(); showMenu(node.tab); };
+      tabNodes.set(tab.id, node);
     }
-    for (const flag of ['asleep', 'loading', 'private']) node.classList.toggle(flag, tab[flag]);
+    node.tab = tab;
+    const [icon, title, badge, sound] = node.children;
+    const name = tab.title || tab.url || (tab.private ? 'Private tab' : 'New tab');
+    for (const flag of ['asleep', 'loading', 'private']) node.classList.toggle(flag, !!tab[flag]);
     node.classList.toggle('active', tab.id === state.active);
     node.classList.toggle('split', !!state.split?.includes(tab.id));
-    node.title = name;
-    const letter = name.replace(/^https?:\/\/(www\.)?/, '').charAt(0).toUpperCase();
-    const icon = element('span', 'icon', letter);
-    if (!state.letters && /^(https?|data):/.test(tab.icon)) {
-      const image = new Image();
-      image.onload = () => icon.replaceChildren(image);
-      image.src = tab.icon;
-    }
-    node.append(icon, element('span', 'title', name));
-    const unread = /^\((\d+\+?)\)/.exec(tab.title);
-    if (unread) node.append(element('span', 'badge', unread[1]));
-    if (tab.audio || tab.muted) {
-      const sound = button('', tab.muted ? '🔇' : '🔊', () => send('mute', { id: tab.id }));
-      sound.title = tab.muted ? 'Unmute' : 'Mute';
-      node.append(sound);
-    }
-    const close = button('close', '×', () => send('close', { id: tab.id }));
-    close.title = 'Close tab (Ctrl+W)';
-    node.append(close);
     node.classList.toggle('nested', !!tab.folder);
-    node.onclick = () => send('select', { id: tab.id });
-    node.onauxclick = event => { if (event.button === 1) send('close', { id: tab.id }); };
-    node.oncontextmenu = event => { event.preventDefault(); showMenu(tab); };
+    node.title = name;
+    if (title.textContent !== name) title.textContent = name;
+    const letter = name.replace(/^https?:\/\/(www\.)?/, '').charAt(0).toUpperCase();
+    const src = !state.letters && /^(https?|data):/.test(tab.icon) ? tab.icon : '';
+    if (icon.dataset.src !== src || (!src && icon.textContent !== letter)) {
+      icon.dataset.src = src;
+      // Keep showing the old picture until the new one has loaded.
+      if (!src || !icon.querySelector('img')) icon.textContent = letter;
+      if (src) {
+        const image = new Image();
+        image.onload = () => { if (icon.dataset.src === src) icon.replaceChildren(image); };
+        image.onerror = () => { if (icon.dataset.src === src) icon.textContent = letter; };
+        image.src = src;
+      }
+    }
+    const unread = /^\((\d+\+?)\)/.exec(tab.title);
+    badge.hidden = !unread;
+    badge.textContent = unread?.[1] ?? '';
+    sound.hidden = !(tab.audio || tab.muted);
+    sound.textContent = tab.muted ? '🔇' : '🔊';
+    sound.title = tab.muted ? 'Unmute' : 'Mute';
     return node;
   }
+  function folderNode(name, closed) {
+    let node = folderNodes.get(name);
+    if (!node) {
+      node = button('folder', '', () => send('collapse', { name }));
+      folderNodes.set(name, node);
+    }
+    node.textContent = `${closed ? '▸' : '▾'} ${name}`;
+    return node;
+  }
+  const folderNodes = new Map();
 
+  // Puts `wanted` into `box` in order, moving only nodes that are out of place. Tabs that are
+  // going away animate out where they stand; everything else not wanted is dropped at once.
+  function place(box, wanted, staying, animate) {
+    const keep = new Set(wanted);
+    for (const node of [...box.children]) {
+      if (keep.has(node) || node.classList.contains('leave')) continue;
+      if (animate && node.dataset.id && !staying.has(node)) leave(node);
+      else node.remove();
+    }
+    let at = box.firstChild;
+    for (const node of wanted) {
+      while (at && at.classList.contains('leave')) at = at.nextSibling;
+      if (at === node) at = at.nextSibling;
+      else box.insertBefore(node, at);
+    }
+  }
+  function leave(node) {
+    tabNodes.delete(+node.dataset.id);
+    node.classList.remove('enter');
+    node.classList.add('leave');
+    const done = () => node.remove();
+    node.addEventListener('animationend', done, { once: true });
+    setTimeout(done, 400);
+  }
+
+  // Panels fade in, and fade out before the tab list comes back, so nothing jumps.
+  let closing = 0;
   function setOpen(name) {
     if (open === name) return;
+    const was = open;
     open = name;
+    clearTimeout(closing);
+    closing = 0;
+    document.querySelectorAll('.closing').forEach(node => node.classList.remove('closing'));
+    if (!name) {
+      const shown = was === 'menu' ? $('menu') : $('panel');
+      if (was === 'suggest' || shown.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return shut();
+      shown.classList.add('closing');
+      closing = setTimeout(shut, 130);
+      return;
+    }
     $('menu').hidden = name !== 'menu';
-    $('panel').hidden = !name || name === 'menu';
+    $('panel').hidden = name === 'menu';
     $('panel').replaceChildren();
-    $('panel').className = name ?? '';
-    document.body.classList.toggle('open', !!name);
-    send('overlay', { open: !!name });
+    $('panel').className = name;
+    // Switching straight from one panel to another plays the entrance again.
+    for (const node of [$('panel'), $('menu')]) { node.style.animation = 'none'; node.offsetWidth; node.style.animation = ''; }
+    document.body.classList.add('open');
+    send('overlay', { open: true });
+    if (state) render();
+  }
+  function shut() {
+    closing = 0;
+    $('menu').hidden = $('panel').hidden = true;
+    $('menu').classList.remove('closing');
+    $('panel').className = '';
+    $('panel').replaceChildren();
+    document.body.classList.remove('open');
+    for (const id of ['pins', 'list', 'new']) {
+      $(id).classList.add('back');
+      $(id).addEventListener('animationend', () => $(id).classList.remove('back'), { once: true });
+    }
+    send('overlay', { open: false });
+    if (state) render();
   }
   const toggle = name => {
     if (open === name) return setOpen(null);
@@ -275,21 +407,120 @@
     input.focus();
   }
 
-  let listed;
+  // Fixed icons only: never page text.
+  const ICONS = {
+    close: '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>',
+    folder: '<svg viewBox="0 0 16 16"><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></svg>',
+    down: '<svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10"/></svg>',
+    search: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></svg>',
+    look: '<svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 6h12"/></svg>',
+    space: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 0 0 11z" fill="currentColor"/></svg>',
+    clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>',
+    code: '<svg viewBox="0 0 16 16"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>',
+    shield: '<svg viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.5-5 6.6-2.9-1.1-5-3.4-5-6.6v-4z"/></svg>',
+  };
+  function icon(name, className = 'glyph') {
+    const node = element('span', className);
+    node.innerHTML = ICONS[name];
+    return node;
+  }
+  function panelHead(title) {
+    const node = element('div', 'panel-head');
+    const close = button('', '', () => setOpen(null));
+    close.innerHTML = ICONS.close;
+    close.title = 'Close (Esc)';
+    node.append(element('h1', '', title), element('span', 'count'), close);
+    return node;
+  }
+
+  const bytes = n => {
+    if (n < 1024) return `${n} B`;
+    let unit = -1;
+    do { n /= 1024; unit++; } while (n >= 1024 && unit < 3);
+    return `${n.toFixed(n < 10 ? 1 : 0)} ${['KB', 'MB', 'GB', 'TB'][unit]}`;
+  };
+  const duration = s => s < 60 ? `${Math.ceil(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+  const KINDS = [
+    [/^pdf$/, '#e5534b'], [/^(png|jpe?g|gif|webp|svg|bmp|ico|avif|heic)$/, '#a371f7'],
+    [/^(mp4|mkv|mov|webm|avi|m4v)$/, '#db61a2'], [/^(mp3|wav|flac|m4a|ogg|opus|aac)$/, '#e3873b'],
+    [/^(zip|rar|7z|tar|gz|bz2|xz|iso)$/, '#c69026'], [/^(exe|msi|msix|appx|bat|cmd)$/, '#4c8dda'],
+    [/^(xlsx?|csv|ods)$/, '#3fa36b'], [/^(pptx?|odp)$/, '#d4693b'], [/^(docx?|txt|md|odt|rtf|epub)$/, '#3b82c4'],
+    [/^(js|ts|json|html?|css|py|rs|c|cpp|java|go|sh|xml|ya?ml|toml)$/, '#2aa198'],
+  ];
+
+  // Downloads keep their place in state.downloads, so each one keeps its card, and hover and
+  // the progress bar's movement survive the frequent progress updates.
+  let listed, cards = [];
+  const rates = [];
   function downloadsPanel() {
     listed = JSON.stringify(state.downloads);
-    const size = n => (n / 1048576).toFixed(1) + ' MB';
-    const nodes = state.downloads.map((d, n) => {
-      const status = d.state === 'running' ? `${size(d.received)}${d.total > 0 ? ' of ' + size(d.total) : ''}` : d.state;
-      const act = action => () => send('download', { n, action });
-      const node = element('div', 'hit', d.name);
-      const actions = element('div', 'choice');
-      actions.append(...(d.state === 'running' ? [button('', 'Cancel', act('cancel'))]
-        : d.state === 'done' ? [button('', 'Open', act('open')), button('', 'Show in folder', act('show'))] : []));
-      node.append(element('small', '', status), actions);
-      return node;
-    }).reverse();
-    $('panel').replaceChildren(element('h2', '', 'DOWNLOADS'), ...(nodes.length ? nodes : [element('div', 'hit', 'Nothing downloaded yet')]));
+    const panel = $('panel');
+    let box = panel.querySelector('.dls');
+    if (!box) {
+      box = element('div', 'dls');
+      panel.replaceChildren(panelHead('Downloads'), box);
+      cards = [];
+    }
+    panel.querySelector('.panel-head .count').textContent = state.downloads.length || '';
+    if (!state.downloads.length) {
+      const empty = element('div', 'empty');
+      empty.append(icon('down'), element('b', '', 'No downloads yet'), element('span', '', 'Files you download will show up here.'));
+      box.replaceChildren(empty);
+      return;
+    }
+    const now = performance.now();
+    state.downloads.forEach((d, n) => {
+      const card = cards[n] ??= downloadCard(n);
+      // Speed is smoothed over the updates, so the time left does not jump around.
+      const last = rates[n];
+      if (d.state !== 'running') rates[n] = null;
+      else if (!last) rates[n] = { t: now, received: d.received, rate: 0 };
+      else if (d.received !== last.received && now > last.t) {
+        const rate = (d.received - last.received) / ((now - last.t) / 1000);
+        rates[n] = { t: now, received: d.received, rate: last.rate ? last.rate * .7 + rate * .3 : rate };
+      }
+      const rate = rates[n]?.rate;
+      const known = d.total > 0;
+      card.className = `dl ${d.state}`;
+      card.title = d.state === 'done' ? `Open ${d.name}` : d.name;
+      card.name.textContent = d.name;
+      const ext = /\.([a-z0-9]{1,5})$/i.exec(d.name)?.[1].toLowerCase() ?? '';
+      card.type.textContent = ext.slice(0, 4).toUpperCase() || 'FILE';
+      card.type.style.setProperty('--t', KINDS.find(([test]) => test.test(ext))?.[1] ?? '#8a8a8a');
+      card.meta.textContent = d.state === 'running'
+        ? [known ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received),
+           ...(rate ? [`${bytes(Math.round(rate))}/s`] : []),
+           ...(rate && known ? [`${duration((d.total - d.received) / rate)} left`] : [])].join(' · ')
+        : d.state === 'done' ? `${bytes(known ? d.total : d.received)} · Done` : 'Failed or cancelled';
+      card.bar.hidden = d.state !== 'running';
+      card.bar.classList.toggle('unknown', !known);
+      card.bar.firstChild.style.width = known ? `${Math.min(100, d.received / d.total * 100)}%` : '';
+      card.cancel.hidden = d.state !== 'running';
+      card.show.hidden = d.state !== 'done';
+    });
+    // Newest first.
+    const wanted = cards.slice(0, state.downloads.length).reverse();
+    place(box, wanted, new Set(wanted), false);
+  }
+  function downloadCard(n) {
+    const act = action => () => send('download', { n, action });
+    const card = element('div', 'dl');
+    card.type = element('span', 'type');
+    card.name = element('span', 'name');
+    card.meta = element('span', 'meta');
+    card.bar = element('div', 'bar');
+    card.bar.append(element('i', ''));
+    card.cancel = button('', '', act('cancel'));
+    card.cancel.innerHTML = ICONS.close;
+    card.cancel.title = 'Cancel';
+    card.show = button('', '', act('show'));
+    card.show.innerHTML = ICONS.folder;
+    card.show.title = 'Show in folder';
+    const actions = element('div', 'acts');
+    actions.append(card.show, card.cancel);
+    card.append(card.type, card.name, card.meta, actions, card.bar);
+    card.onclick = () => { if (card.classList.contains('done')) act('open')(); };
+    return card;
   }
 
   // Colours are a name, or `h<degrees>` for a picked hue.
@@ -321,9 +552,11 @@
     setOpen('menu');
   }
 
-  function row(label, control) {
-    const node = element('label', 'row', label);
-    node.append(control);
+  function row(label, control, hint) {
+    const node = element('label', 'row');
+    const text = element('span', 'text', label);
+    if (hint) text.append(element('small', '', hint));
+    node.append(text, control);
     return node;
   }
   function choice(key, current, options) {
@@ -341,6 +574,17 @@
   function section(title, ...children) {
     const node = element('section', '');
     node.append(element('h2', '', title), ...children);
+    return node;
+  }
+  // A settings card: an icon, a title, an optional one-line hint, then its controls.
+  function card(iconName, title, hint, ...children) {
+    const node = element('section', 'card');
+    const head = element('div', 'card-head');
+    const text = element('div', '');
+    text.append(element('h2', '', title));
+    if (hint) text.append(element('small', '', hint));
+    head.append(icon(iconName), text);
+    node.append(head, ...children);
     return node;
   }
   function renameBox(n) {
@@ -397,22 +641,25 @@
     css.value = state.css ?? '';
     css.placeholder = state.host ? 'body { font-size: 18px }' : 'Open a website first';
     css.disabled = !state.host;
+    const stat = element('div', 'stat');
+    stat.append(element('b', '', state.total.toLocaleString()), element('span', '', 'ads and trackers blocked so far'));
+    const custom = element('div', 'hint', 'Custom colour');
     $('panel').replaceChildren(
-      section('SEARCH ENGINE',
+      panelHead('Settings'),
+      card('search', 'Search engine', 'Used when what you type is not an address.',
         choice('engine', state.engine || 'google', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['bing', 'Bing'], ['brave', 'Brave']])),
-      section('LOOK',
-        row('Tabs across the top', check('top', state.top)),
-        row('Favicons as letters', check('letters', state.letters)),
-        row('Darken light pages', check('darkPages', state.darkPages))),
-      section('THIS SPACE', renameBox(state.space), colours, slider,
+      card('look', 'Appearance', '',
+        row('Tabs across the top', check('top', state.top), 'Show tabs in a bar above the page.'),
+        row('Favicons as letters', check('letters', state.letters), 'A letter in place of each site icon.'),
+        row('Darken light pages', check('darkPages', state.darkPages), 'Give bright websites a dark look.')),
+      card('space', 'This space', 'Its name and colour.', renameBox(state.space), colours, custom, slider,
         ...(state.spaces.length > 1 ? [deleteSpace(state.space)] : [])),
-      section('CLOSE IDLE TABS AFTER',
+      card('clock', 'Close idle tabs', 'Close tabs you have not used for a while.',
         choice('closeHours', state.closeHours, [[0, 'Never'], [12, '12 h'], [24, '1 day'], [168, '1 week']])),
-      section(`YOUR CSS FOR ${state.host || 'THIS SITE'}`, css,
-        button('item', 'Save CSS and reload', () => send('style', { css: css.value }))),
-      section('DATA',
-        button('item', 'Import bookmarks from Chrome, Edge, Brave', () => send('import')),
-        element('div', 'hit', `${state.total.toLocaleString()} ads and trackers blocked`)));
+      card('code', `Your CSS for ${state.host || 'this site'}`, 'Your own styles, applied to this site only.', css,
+        button('item primary', 'Save CSS and reload', () => send('style', { css: css.value }))),
+      card('shield', 'Data and privacy', '', stat,
+        button('item', 'Import bookmarks from Chrome, Edge or Brave', () => send('import'))));
   }
 
   function libraryPanel() {
@@ -440,11 +687,10 @@
   const background = colour => hue(colour) === null ? `var(--${colour})`
     : `light-dark(hsl(${hue(colour)} 45% 91%), hsl(${hue(colour)} 22% 15%))`;
 
-  let leaving = 0, drawnSpace, known = new Set();
-  const born = new Map();
+  let drawnSpace, animateNew = false;
 
   function render() {
-    const folded = state.folded && !state.top && !open;
+    const folded = state.folded && !state.top && !open && !closing;
     document.body.classList.toggle('folded', folded);
     document.body.classList.toggle('top', state.top);
     document.body.classList.toggle('letters', state.letters);
@@ -457,7 +703,8 @@
     $('back').disabled = !state.canBack;
     $('forward').disabled = !state.canForward;
     const current = state.tabs.find(t => t.id === state.active);
-    $('reload').innerHTML = current?.loading ? STOP : RELOAD;
+    const reload = current?.loading ? STOP : RELOAD;
+    if ($('reload').dataset.icon !== reload) { $('reload').dataset.icon = reload; $('reload').innerHTML = reload; }
     const address = $('address');
     if (shownTab !== state.active || document.activeElement !== address) {
       if (shownTab !== state.active) clearSuggestions();
@@ -470,40 +717,46 @@
     $('shield').querySelector('.label').textContent =
       !web ? 'Blocker ready' : state.shield ? `${state.blocked} blocked on this page` : 'Blocking off for this site';
     $('bookmark').textContent = state.bookmarked ? '★' : '☆';
-    $('spaces').replaceChildren(...state.spaces.map((space, n) => {
-      const dot = button('dot' + (n === state.space ? ' current' : ''), '', () => send('space', { n }));
+    // Space dots are kept and updated, so the hover zoom is not reset by each update.
+    const spaces = $('spaces');
+    while (spaces.children.length > state.spaces.length) spaces.lastChild.remove();
+    state.spaces.forEach((space, n) => {
+      let dot = spaces.children[n];
+      if (!dot) {
+        dot = button('dot', '', () => send('space', { n }));
+        dot.oncontextmenu = event => { event.preventDefault(); spaceMenu(n); };
+        spaces.append(dot);
+      }
+      dot.classList.toggle('current', n === state.space);
+      delete dot.dataset.c;
+      dot.style.background = '';
       paint(dot, space.colour);
       dot.title = `${space.name} (right-click to rename or delete)`;
-      dot.oncontextmenu = event => { event.preventDefault(); spaceMenu(n); };
-      return dot;
-    }));
-    // Rebuild the tab list only when it changed, so clicks are not lost to redraws.
-    const key = JSON.stringify([state.tabs, state.active, state.letters, state.split, state.collapsed, folded]);
-    if (key !== drawn && !leaving) {
-      // Let closed tabs animate away before the list is rebuilt.
-      const ids = new Set(state.tabs.map(t => t.id));
-      const gone = state.space === drawnSpace
-        ? [...document.querySelectorAll('.tab[data-id]')].filter(node => !ids.has(+node.dataset.id) && !node.classList.contains('leave')) : [];
-      if (gone.length) {
-        gone.forEach(node => node.classList.add('leave'));
-        leaving = setTimeout(() => { leaving = 0; render(); }, 170);
-        return;
-      }
-      // Only tabs that are new to this space slide in, not a whole list after switching.
-      if (state.space === drawnSpace) {
-        for (const id of ids) if (!known.has(id)) born.set(id, performance.now());
-      }
-      known = ids;
-      drawnSpace = state.space;
+    });
+    // Update the tab list only when it changed, so clicks are not lost to redraws.
+    const key = JSON.stringify([state.space, state.tabs, state.active, state.letters, state.split, state.collapsed, folded]);
+    if (key !== drawn) {
       drawn = key;
-      $('pins').replaceChildren(...state.tabs.filter(t => t.pinned && !t.folder).map(tabNode));
+      // Only tabs that are new to this space slide in, not a whole list after switching.
+      const sameSpace = state.space === drawnSpace;
+      if (!sameSpace) {
+        for (const box of [$('pins'), $('list')]) box.replaceChildren();
+        tabNodes.clear();
+      }
+      animateNew = sameSpace;
+      drawnSpace = state.space;
+      const pins = state.tabs.filter(t => t.pinned && !t.folder).map(tabNode);
       const groups = Map.groupBy(state.tabs.filter(t => t.folder), t => t.folder);
-      const nodes = [...groups].flatMap(([name, tabs]) => {
+      const list = [...groups].flatMap(([name, tabs]) => {
         const closed = !folded && state.collapsed.includes(name);
-        const head = button('folder', `${closed ? '▸' : '▾'} ${name}`, () => send('collapse', { name }));
-        return [head, ...(closed ? [] : tabs.map(tabNode))];
-      });
-      $('list').replaceChildren(...nodes, ...state.tabs.filter(t => !t.pinned && !t.folder).map(tabNode));
+        return [folderNode(name, closed), ...(closed ? [] : tabs.map(tabNode))];
+      }).concat(state.tabs.filter(t => !t.pinned && !t.folder).map(tabNode));
+      // Tabs in a closed folder are kept for when it opens again, without animating away.
+      const ids = new Set(state.tabs.map(t => t.id));
+      const staying = new Set([...pins, ...list, ...[...tabNodes].filter(([id]) => ids.has(id)).map(([, n]) => n)]);
+      for (const [id, node] of tabNodes) if (!ids.has(id) && !node.isConnected) tabNodes.delete(id);
+      place($('pins'), pins, staying, sameSpace);
+      place($('list'), list, staying, sameSpace);
     }
   }
 
