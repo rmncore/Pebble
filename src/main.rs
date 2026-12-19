@@ -140,6 +140,10 @@ pub struct App {
     pub downloads: Vec<replace::Download>,
     /// The page whose video floated because the user left for another program.
     pub auto_float: Option<ICoreWebView2>,
+    /// When to start a new WebView2 runtime after the old one died, if it has not said it is gone.
+    pub restart_at: Option<Instant>,
+    /// Failed attempts at starting the runtime again.
+    pub restart_tries: u8,
 }
 
 thread_local! {
@@ -1023,6 +1027,9 @@ pub fn tick() {
         }
     }
     expired.into_iter().for_each(close_tab);
+    if app(|a| a.restart_at.is_some_and(|at| Instant::now() >= at)) {
+        tab::restart();
+    }
     if save {
         save_now();
     }
@@ -1035,10 +1042,28 @@ pub fn save_now() {
     });
 }
 
+/// A release build aborts on panic without a word, so the reason goes to crash.log first.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let dir = store::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let _ = writeln!(file, "[{secs}] pebble {}: {info}", env!("CARGO_PKG_VERSION"));
+        }
+        default(info);
+    }));
+}
+
 fn main() -> windows::core::Result<()> {
     if window::focus_existing_instance() {
         return Ok(());
     }
+    log_panics();
     blocker::warm_up();
 
     let store = Store::load();
