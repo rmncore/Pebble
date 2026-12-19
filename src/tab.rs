@@ -55,7 +55,12 @@ pub struct Tab {
     pub last_active: Instant,
     /// Address of the top-level navigation in flight, which is never blocked.
     navigating: String,
+    /// The user asked to close the tab and the page is being given its "Leave this page?" check.
+    pub closing: bool,
 }
+
+/// Where a closing tab goes so the page's leave check runs before the tab closes.
+pub const CLOSING_URL: &str = "about:blank";
 
 impl Tab {
     pub fn new(id: u32, saved: SavedTab) -> Self {
@@ -73,6 +78,7 @@ impl Tab {
             muted: false,
             failed: false,
             last_active: Instant::now(),
+            closing: false,
             navigating: String::new(),
         }
     }
@@ -507,24 +513,28 @@ fn attach(id: u32, controller: &ICoreWebView2Controller, view: &ICoreWebView2) -
     unsafe {
         replace::attach(view)?;
         scriptlets::attach(id, view)?;
-        // Zoom is remembered per site.
+        // Zoom is remembered per site. This fires for Ctrl+mouse wheel; Pebble's own zoom keys
+        // call `remember_zoom` themselves, since WebView2 doesn't raise it for SetZoomFactor.
         controller.add_ZoomFactorChanged(
             &ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {
                 let Some(controller) = controller else { return Ok(()) };
                 let mut factor = 1.0;
                 controller.ZoomFactor(&mut factor)?;
-                app(|a| {
-                    let Some(host) = a.tab(id).map(|t| address::host(&t.saved.url)) else { return };
-                    if host.is_empty() {
-                        return;
+                // While a page loads the site's zoom is put back instead of remembered.
+                let restore = app(|a| {
+                    let (loading, host) = a.tab(id).map(|t| (t.loading, address::host(&t.saved.url)))?;
+                    if loading {
+                        let saved = a.store.zoom.get(&host).copied().unwrap_or(1.0);
+                        return ((factor - saved).abs() >= 0.01).then_some(saved);
                     }
-                    if (factor - 1.0f64).abs() < 0.01 {
-                        a.store.zoom.remove(&host);
-                    } else {
-                        a.store.zoom.insert(host, factor);
+                    if remember_zoom(a, id, factor) {
+                        crate::defer(move || crate::toast(format!("Zoom {}%", (factor * 100.0).round())));
                     }
-                    a.unsaved = true;
+                    None
                 });
+                if let Some(saved) = restore {
+                    controller.SetZoomFactor(saved)?;
+                }
                 Ok(())
             })),
             &mut token,
@@ -627,9 +637,14 @@ fn attach(id: u32, controller: &ICoreWebView2Controller, view: &ICoreWebView2) -
                     }
                     return Ok(());
                 }
+                if uri == CLOSING_URL && app(|a| a.tab(id).is_some_and(|t| t.closing)) {
+                    return Ok(());
+                }
                 app(|a| {
                     a.dirty = true;
                     if let Some(t) = a.tab(id) {
+                        // Any other navigation means the user stayed on the page.
+                        t.closing = false;
                         t.loading = true;
                         t.blocked = 0;
                         t.navigating = uri.clone();
@@ -704,6 +719,14 @@ fn attach(id: u32, controller: &ICoreWebView2Controller, view: &ICoreWebView2) -
 
         view.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |view, args| {
+                // A closing tab reached the blank page: the page let it go.
+                if app(|a| a.tab(id).is_some_and(|t| t.closing)) {
+                    let left = view.as_ref().is_some_and(|v| read(|s| v.Source(s)) == CLOSING_URL);
+                    if left {
+                        crate::defer(move || crate::close_tab(id));
+                        return Ok(());
+                    }
+                }
                 // Only failures that never got an answer from the site need our error page.
                 let mut failed = false;
                 if let Some(args) = args {
@@ -863,4 +886,21 @@ fn attach(id: u32, controller: &ICoreWebView2Controller, view: &ICoreWebView2) -
         )?;
     }
     Ok(())
+}
+
+/// Stores `factor` as the zoom for the site tab `id` shows. False when nothing changed.
+pub fn remember_zoom(a: &mut crate::App, id: u32, factor: f64) -> bool {
+    let Some(t) = a.tab(id) else { return false };
+    let host = address::host(&t.saved.url);
+    let saved = a.store.zoom.get(&host).copied().unwrap_or(1.0);
+    if host.is_empty() || (factor - saved).abs() < 0.01 {
+        return false;
+    }
+    if (factor - 1.0f64).abs() < 0.01 {
+        a.store.zoom.remove(&host);
+    } else {
+        a.store.zoom.insert(host, factor);
+    }
+    a.unsaved = true;
+    true
 }

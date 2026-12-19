@@ -37,6 +37,8 @@
   .hit { height: auto; text-align: left; padding: 5px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: none; }
   .hit small { display: block; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
   .hit.chosen { background: var(--hover); }
+  #panel .found { color: var(--dim); padding: 0 10px; min-height: 1em; }
+  #panel .found.missing { color: #e5484d; }
   #shield { display: flex; align-items: center; gap: 8px; text-align: left; padding: 0 9px; color: var(--dim); flex: none; }
   #shield.on svg { color: var(--on); }
   #pins { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; flex: none; }
@@ -247,6 +249,12 @@
     send('overlay', { open: !!name });
   }
   const toggle = name => {
+    // Ctrl+F again puts you back in the search box, as in other browsers.
+    if (open === 'find' && name === 'find') {
+      const input = $('panel').querySelector('input');
+      if (input) { input.focus(); input.select(); }
+      return;
+    }
     if (open === name) return setOpen(null);
     setOpen(name);
     if (name === 'settings') { settingsPanel(); fit(); }
@@ -266,9 +274,11 @@
   function findPanel() {
     const input = element('input', '');
     input.placeholder = 'Find on this page';
+    const status = element('small', 'found', '');
     const find = back => input.value && send('find', { text: input.value, back });
     input.onkeydown = event => { if (event.key === 'Enter') find(event.shiftKey); };
-    $('panel').replaceChildren(input,
+    input.oninput = () => { status.textContent = ''; };
+    $('panel').replaceChildren(input, status,
       button('item', 'Next (Enter)', () => find(false)),
       button('item', 'Previous (Shift+Enter)', () => find(true)),
       button('item', 'Done', () => setOpen(null)));
@@ -563,6 +573,13 @@
     else if (data.type === 'focus') { address.focus(); address.select(); }
     else if (data.type === 'panel') toggle(data.name);
     else if (data.type === 'library') { found = data; showLibrary(); }
+    else if (data.type === 'found' && open === 'find') {
+      const status = $('panel').querySelector('.found');
+      if (status) {
+        status.textContent = !data.found ? 'Not found' : data.count === 1 ? '1 match' : data.count > 1 ? `${data.count} matches` : 'Found';
+        status.classList.toggle('missing', !data.found);
+      }
+    }
     else if (data.type === 'toast') {
       $('toast').textContent = data.text;
       $('toast').hidden = false;
